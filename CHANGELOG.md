@@ -8,6 +8,8 @@ conformance corpus.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-28
+
 ### Added
 
 - The optional `cel-bridge` feature provides the `fel_core::cel` source
@@ -53,6 +55,19 @@ conformance corpus.
   documented as byte offsets.
 
 ### Changed (BREAKING)
+
+- `Dependencies::instance_reads` replaces `instance_refs`. It maps each
+  statically named instance to typed `ReadPath` values. A path consists of
+  `ReadPathSegment::Key`, `Index`, or `Wildcard` segments. An empty path
+  covers the whole instance, including reads with a computed path. Use
+  `has_dynamic_instance` to detect lookups with a computed instance name.
+  The JavaScript and Python JSON exports use `instanceReads` and
+  `instance_reads`, respectively.
+- Dependency analysis preserves statically known row origins through keyed
+  lookups, predicates, postfix access and computed collections. Use
+  `self_reads` for paths relative to the current field and `current_reads`
+  for paths relative to the enclosing repeat row. Use `function_calls` or
+  `visit_function_calls` to inspect call names and argument counts.
 
 - `types::date_add_days` returns `Option<Date>`: `None` when the result's year
   does not fit a `Date`.

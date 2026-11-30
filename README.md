@@ -6,11 +6,11 @@ FEL is small enough to embed safely — no loops, no I/O, no mutable state — b
 
 ## Usage
 
-Not yet published to crates.io. Consume via path while the Rust API stabilizes:
+Add `fel-core` from crates.io:
 
 ```toml
 [dependencies]
-fel-core = { path = "../fel-core" }
+fel-core = "0.4"
 rust_decimal = "1"
 ```
 
