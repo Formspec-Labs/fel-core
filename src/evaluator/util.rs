@@ -1,6 +1,9 @@
+// Rust guideline compliant 2026-02-21
 #![allow(clippy::missing_docs_in_private_items)]
+#[cfg(not(target_arch = "wasm32"))]
 use intl_pluralrules::{PluralCategory, PluralRuleType, PluralRules};
 use rust_decimal::Decimal;
+#[cfg(not(target_arch = "wasm32"))]
 use unic_langid::{LanguageIdentifier, langid};
 
 use crate::ast::*;
@@ -158,12 +161,14 @@ pub(super) fn parse_time_str(s: &str) -> Option<(i64, i64, i64)> {
     Some((h, m, s))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 fn en_plural_rules_langid() -> LanguageIdentifier {
     langid!("en")
 }
 
 /// BCP 47 tag for plural rules: empty host locale behaves like `en` (prior hand-rolled default).
+#[cfg(not(target_arch = "wasm32"))]
 fn language_id_for_plural_rules(locale_str: &str) -> LanguageIdentifier {
     let s = locale_str.trim();
     if s.is_empty() {
@@ -175,6 +180,7 @@ fn language_id_for_plural_rules(locale_str: &str) -> LanguageIdentifier {
 /// Cardinal plural category string for FEL, using CLDR data from `intl_pluralrules`.
 ///
 /// Unknown or unsupported locales fall back to English cardinal rules.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn fel_cardinal_plural_category(locale_str: &str, n: i64) -> Option<&'static str> {
     let langid = language_id_for_plural_rules(locale_str);
     let rules = PluralRules::create(langid, PluralRuleType::CARDINAL)
@@ -184,6 +190,7 @@ pub(super) fn fel_cardinal_plural_category(locale_str: &str, n: i64) -> Option<&
     Some(plural_category_fel_name(cat))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn plural_category_fel_name(cat: PluralCategory) -> &'static str {
     match cat {
         PluralCategory::ZERO => "zero",
@@ -192,5 +199,94 @@ fn plural_category_fel_name(cat: PluralCategory) -> &'static str {
         PluralCategory::FEW => "few",
         PluralCategory::MANY => "many",
         PluralCategory::OTHER => "other",
+    }
+}
+
+/// Cardinal plural category string for FEL on `wasm32`, delegating to host `Intl.PluralRules`.
+///
+/// Preserves exact-tag matching parity with native `intl_pluralrules`: when `Intl.PluralRules`
+/// falls back to a different tag (e.g., stripping a region subtag not carrying distinct CLDR
+/// plural rules) or rejects an invalid tag, English cardinal rules apply.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn fel_cardinal_plural_category(locale_str: &str, n: i64) -> Option<&'static str> {
+    wasm_plural::select_cardinal(locale_str, n)
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_plural {
+    use wasm_bindgen::prelude::*;
+
+    /// Maximum integer represented exactly in IEEE-754 `f64` (`2^53`).
+    const MAX_EXACT_F64_INT: u64 = 1u64 << 53;
+
+    /// Modulo preserving CLDR cardinal integer rules (`n % 100` and `n % 1_000_000`) for values above `2^53`.
+    const CLDR_CARDINAL_MODULUS: i64 = 1_000_000;
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = Intl, js_name = PluralRules)]
+        type JsPluralRules;
+
+        #[wasm_bindgen(catch, constructor, js_namespace = Intl, js_class = "PluralRules")]
+        fn new(locale: &str) -> Result<JsPluralRules, JsValue>;
+
+        #[wasm_bindgen(method)]
+        fn select(this: &JsPluralRules, value: f64) -> String;
+
+        #[wasm_bindgen(method, js_name = resolvedOptions)]
+        fn resolved_options(this: &JsPluralRules) -> JsPluralRulesResolvedOptions;
+
+        type JsPluralRulesResolvedOptions;
+
+        #[wasm_bindgen(method, getter)]
+        fn locale(this: &JsPluralRulesResolvedOptions) -> String;
+    }
+
+    fn english_cardinal(n: i64) -> &'static str {
+        if n.unsigned_abs() == 1 {
+            "one"
+        } else {
+            "other"
+        }
+    }
+
+    fn plural_select_number(n: i64) -> f64 {
+        if n.unsigned_abs() <= MAX_EXACT_F64_INT {
+            n as f64
+        } else {
+            let reduced = n % CLDR_CARDINAL_MODULUS;
+            if reduced == 0 {
+                CLDR_CARDINAL_MODULUS as f64
+            } else {
+                reduced as f64
+            }
+        }
+    }
+
+    pub(super) fn select_cardinal(locale_str: &str, n: i64) -> Option<&'static str> {
+        let trimmed = locale_str.trim();
+        if trimmed.is_empty() {
+            return Some(english_cardinal(n));
+        }
+        let normalized = if trimmed.contains('_') {
+            std::borrow::Cow::Owned(trimmed.replace('_', "-"))
+        } else {
+            std::borrow::Cow::Borrowed(trimmed)
+        };
+        let Ok(pr) = JsPluralRules::new(&normalized) else {
+            return Some(english_cardinal(n));
+        };
+        if !pr.resolved_options().locale().eq_ignore_ascii_case(&normalized) {
+            return Some(english_cardinal(n));
+        }
+        let category = match pr.select(plural_select_number(n)).as_str() {
+            "zero" => "zero",
+            "one" => "one",
+            "two" => "two",
+            "few" => "few",
+            "many" => "many",
+            _ => "other",
+        };
+        Some(category)
     }
 }

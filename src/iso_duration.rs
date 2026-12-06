@@ -7,24 +7,8 @@
 //! **Fractional seconds** (`TnS` with a fractional part): only the **first four** fractional
 //! digits participate — three integer milliseconds plus one tenth rounding digit (half-up from the
 //! fifth digit). Deeper fractional precision is not reconstructed as arbitrary-precision duration.
+// Rust guideline compliant 2026-02-21
 #![allow(clippy::missing_docs_in_private_items)]
-
-use regex::Regex;
-use std::sync::OnceLock;
-
-fn date_part_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$").expect("valid regex")
-    })
-}
-
-fn time_part_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d+))?S)?$").expect("valid regex")
-    })
-}
 
 const MS_PER_SECOND: i128 = 1000;
 const MS_PER_MINUTE: i128 = 60 * MS_PER_SECOND;
@@ -45,16 +29,96 @@ pub enum IsoDurationParse {
     OutOfRange,
 }
 
-fn component_i128(caps: &regex::Captures<'_>, idx: usize) -> Option<i128> {
-    match caps.get(idx) {
-        None => Some(0),
-        Some(m) => m.as_str().parse().ok(),
-    }
-}
-
 fn accumulate(total: &mut i128, delta: i128) -> Result<(), ()> {
     *total = total.checked_add(delta).ok_or(())?;
     Ok(())
+}
+
+/// Scans one or more leading ASCII digits, returning `(digit_slice, rest)`.
+fn take_ascii_digits(s: &str) -> Option<(&str, &str)> {
+    let end = s
+        .bytes()
+        .position(|b| !b.is_ascii_digit())
+        .unwrap_or(s.len());
+    if end == 0 {
+        None
+    } else {
+        Some((&s[..end], &s[end..]))
+    }
+}
+
+/// Parses `^(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$` without regex.
+fn parse_date_part(mut rest: &str) -> Option<(i128, i128, i128, i128)> {
+    let mut y = 0i128;
+    let mut mo = 0i128;
+    let mut w = 0i128;
+    let mut d = 0i128;
+    let mut min_stage = 0u8;
+
+    while !rest.is_empty() {
+        let (digits, after_digits) = take_ascii_digits(rest)?;
+        let (&designator, tail) = after_digits.as_bytes().split_first()?;
+        let (stage, slot) = match designator {
+            b'Y' => (0u8, &mut y),
+            b'M' => (1u8, &mut mo),
+            b'W' => (2u8, &mut w),
+            b'D' => (3u8, &mut d),
+            _ => return None,
+        };
+        if stage < min_stage {
+            return None;
+        }
+        *slot = digits.parse::<i128>().ok()?;
+        min_stage = stage + 1;
+        // `designator` is a single ASCII byte (`Y`/`M`/`W`/`D`), so `&after_digits[1..]` is valid UTF-8.
+        rest = std::str::from_utf8(tail).ok()?;
+    }
+
+    Some((y, mo, w, d))
+}
+
+/// Parses `^(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d+))?S)?$` without regex.
+fn parse_time_part(mut rest: &str) -> Option<(i128, i128, i128, i64)> {
+    let mut h = 0i128;
+    let mut m = 0i128;
+    let mut s_whole = 0i128;
+    let mut frac_ms = 0i64;
+    let mut min_stage = 0u8;
+
+    while !rest.is_empty() {
+        let (digits, after_digits) = take_ascii_digits(rest)?;
+        let (&next_byte, after_next) = after_digits.as_bytes().split_first()?;
+        if next_byte == b'.' {
+            // Fractional part is only valid on seconds (`S`), which must be the final component.
+            if min_stage > 2 {
+                return None;
+            }
+            let after_dot = std::str::from_utf8(after_next).ok()?;
+            let (frac_digits, after_frac) = take_ascii_digits(after_dot)?;
+            let tail = after_frac.strip_prefix('S')?;
+            if !tail.is_empty() {
+                return None;
+            }
+            s_whole = digits.parse::<i128>().ok()?;
+            frac_ms = fractional_seconds_to_ms(frac_digits);
+            return Some((h, m, s_whole, frac_ms));
+        }
+
+        let (stage, slot) = match next_byte {
+            b'H' => (0u8, &mut h),
+            b'M' => (1u8, &mut m),
+            b'S' => (2u8, &mut s_whole),
+            _ => return None,
+        };
+        if stage < min_stage {
+            return None;
+        }
+        *slot = digits.parse::<i128>().ok()?;
+        min_stage = stage + 1;
+        rest = std::str::from_utf8(after_next).ok()?;
+    }
+
+    Some((h, m, s_whole, frac_ms))
 }
 
 /// Parse an ISO 8601 duration; distinguishes invalid input from out-of-range totals.
@@ -85,27 +149,8 @@ pub fn parse_iso8601_duration(input: &str) -> IsoDurationParse {
     let mut total: i128 = 0;
 
     if !date_str.is_empty() {
-        let Some(caps) = date_part_re().captures(date_str) else {
+        let Some((y, mo, w, d)) = parse_date_part(date_str) else {
             return IsoDurationParse::Invalid;
-        };
-        if &caps[0] != date_str {
-            return IsoDurationParse::Invalid;
-        }
-        let y = match component_i128(&caps, 1) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
-        };
-        let mo = match component_i128(&caps, 2) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
-        };
-        let w = match component_i128(&caps, 3) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
-        };
-        let d = match component_i128(&caps, 4) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
         };
         let Some(dy) = y.checked_mul(MS_PER_YEAR) else {
             return IsoDurationParse::OutOfRange;
@@ -136,28 +181,9 @@ pub fn parse_iso8601_duration(input: &str) -> IsoDurationParse {
     if let Some(t) = time_str
         && !t.is_empty()
     {
-        let Some(caps) = time_part_re().captures(t) else {
+        let Some((h, m, s_whole, frac_ms)) = parse_time_part(t) else {
             return IsoDurationParse::Invalid;
         };
-        if &caps[0] != t {
-            return IsoDurationParse::Invalid;
-        }
-        let h = match component_i128(&caps, 1) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
-        };
-        let m = match component_i128(&caps, 2) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
-        };
-        let s_whole = match component_i128(&caps, 3) {
-            Some(v) => v,
-            None => return IsoDurationParse::Invalid,
-        };
-        let frac_ms = caps
-            .get(4)
-            .map(|f| fractional_seconds_to_ms(f.as_str()))
-            .unwrap_or(0);
         let frac_ms = i128::from(frac_ms);
         let Some(dh) = h.checked_mul(MS_PER_HOUR) else {
             return IsoDurationParse::OutOfRange;
@@ -375,5 +401,41 @@ mod tests {
             parse_iso8601_duration("P1Y"),
             IsoDurationParse::Milliseconds(365 * 24 * 60 * 60 * 1000)
         );
+    }
+
+    #[test]
+    fn all_components_combined_and_malformed_shapes_rejected() {
+        assert_eq!(
+            parse_iso8601_duration("P1Y2M3W4DT5H6M7.123S"),
+            IsoDurationParse::Milliseconds(
+                (365 + 2 * 30 + 3 * 7 + 4) * 86_400_000
+                    + 5 * 3_600_000
+                    + 6 * 60_000
+                    + 7_123
+            )
+        );
+        for invalid in [
+            "P1D1Y",
+            "P1D1D",
+            "P1.5D",
+            "PT1S1H",
+            "PT1H1H",
+            "PT.5S",
+            "PT1.S",
+            "PT1.5H",
+            "PT1.5.5S",
+            "PT1Sextra",
+            "P1Yextra",
+            "p1d",
+            "P1d",
+            "P1",
+            "PT1",
+        ] {
+            assert_eq!(
+                parse_iso8601_duration(invalid),
+                IsoDurationParse::Invalid,
+                "expected Invalid for {invalid:?}"
+            );
+        }
     }
 }

@@ -24,21 +24,26 @@ features = ["cel-bridge"]
 cel-syntax = { package = "cel", version = "=0.16.0", default-features = false, optional = true }
 stacker = { version = "0.1.25", optional = true }
 indexmap = { version = "2", features = ["serde"] }
-# Pinned to ~7.0 (i.e. >=7.0, <7.1) — plural rules are CLDR-derived;
-# minor CLDR data shifts can change plural categories for specific
-# languages and break `tests/locale_fel_functions.rs` silently. Bump
-# deliberately with a regenerated CLDR fixture review and a commit
-# message citing the change.
-intl_pluralrules = "~7.0"
 proptest = { version = "1", optional = true }
-regex = "1"
 # Pinned to ~1.41 (allow patch updates within 1.41.x) — 1.42.0 introduced a
 # Decimal stringification precision regression that broke
 # tests/fuzz_regression_corpus.rs. Re-evaluate when 1.42.x ships the fix.
 rust_decimal = "~1.41"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Pinned to ~7.0 (i.e. >=7.0, <7.1) — plural rules are CLDR-derived;
+# minor CLDR data shifts can change plural categories for specific
+# languages and break `tests/locale_fel_functions.rs` silently. Bump
+# deliberately with a regenerated CLDR fixture review and a commit
+# message citing the change.
+intl_pluralrules = "~7.0"
+regex = "1"
 unic-langid = { version = "0.9", features = ["macros"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
 
 [[bin]]
 name = "fel-convert"
