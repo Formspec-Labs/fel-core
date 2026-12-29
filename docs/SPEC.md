@@ -274,7 +274,7 @@ Unknown function names are resolved via the `ExtensionRegistry` trait. Hosts reg
 
 ### 6.2 Regular expression subset (`matches`)
 
-Regular expressions in `matches(text, pattern)` use a linear-time, ReDoS-safe finite-automaton engine (`regex-lite`) across native Rust, Python, and WebAssembly targets (compiled program size limit `1_000_000` bytes; built-in nesting limit `250`).
+Regular expressions in `matches(text, pattern)` use a linear-time, ReDoS-safe finite-automaton engine (`regex-lite`) across native Rust, Python, and WebAssembly targets (compiled program size limit `1_000_000` bytes; built-in nesting limit `50`).
 
 - **ASCII character classes and flags:** `\d`, `\w`, `\s`, `\b`, and case-insensitive `(?i)` follow ASCII semantics identically across all targets (`\s` matches ASCII whitespace only and excludes non-breaking space `\u{00A0}`).
 - **Unsupported backtracking / Unicode-table syntax:** Lookarounds (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`), backreferences (`\1`), and Unicode property escapes (`\p{...}`) are rejected as invalid regex patterns (producing `null` with a diagnostic in `matches()`). Authors should stay within this linear-time subset even where external JSON Schema linters (e.g. `formspec-lint` using `fancy-regex`) accept wider ECMA-262 syntax.

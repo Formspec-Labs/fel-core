@@ -225,3 +225,19 @@ fn matches_uses_ascii_digit_semantics_matching_ecma262() {
     assert_eq!(eval(r"matches('١', '^\\d$')"), Value::Boolean(false));
     assert_eq!(eval(r"matches('1', '^\\d$')"), Value::Boolean(true));
 }
+
+#[test]
+fn matches_enforces_regex_lite_nesting_limit_50() {
+    let depth_50 = format!("{}a{}", "(".repeat(50), ")".repeat(50));
+    assert_eq!(eval(&format!("matches('a', '{depth_50}')")), Value::Boolean(true));
+
+    let depth_51 = format!("{}a{}", "(".repeat(51), ")".repeat(51));
+    let expr = parse(&format!("matches('a', '{depth_51}')")).unwrap();
+    let result = evaluate(&expr, &MapEnvironment::new());
+    assert_eq!(result.value, Value::Null);
+    assert!(
+        result.diagnostics.iter().any(|d| d.message.contains("invalid regex")),
+        "expected invalid regex diagnostic at depth 51, got: {:?}",
+        result.diagnostics
+    );
+}
