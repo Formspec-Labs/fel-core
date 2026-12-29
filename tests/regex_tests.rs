@@ -210,3 +210,18 @@ fn matches_invalid_regex_emits_diagnostic() {
         result.diagnostics[0].message
     );
 }
+
+#[test]
+fn matches_handles_redos_pattern_in_linear_time() {
+    // Nested-quantifier backtracking trap must complete immediately under the NFA backend.
+    let adversarial = format!("{}!", "a".repeat(60));
+    let expr = format!("matches('{adversarial}', '^(a+)+$')");
+    assert_eq!(eval(&expr), Value::Boolean(false));
+}
+
+#[test]
+fn matches_uses_ascii_digit_semantics_matching_ecma262() {
+    // Arabic-Indic digit U+0661 must not match `\d` (consistent across native and wasm32).
+    assert_eq!(eval(r"matches('١', '^\\d$')"), Value::Boolean(false));
+    assert_eq!(eval(r"matches('1', '^\\d$')"), Value::Boolean(true));
+}

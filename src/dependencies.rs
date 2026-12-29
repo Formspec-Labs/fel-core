@@ -108,8 +108,7 @@ impl ReadPath {
                 }
                 ReadPathSegment::Key(key) => {
                     out.push('[');
-                    let quoted =
-                        serde_json::to_string(key).expect("string key serializes to JSON");
+                    let quoted = serde_json::to_string(key).expect("string key serializes to JSON");
                     out.push_str(&quoted);
                     out.push(']');
                 }
@@ -243,7 +242,9 @@ fn parse_bracket_segment(input: &str, pos: &mut usize) -> Result<ReadPathSegment
                     let key: String = serde_json::from_str(&input[str_start..*pos])
                         .map_err(|e| format!("invalid JSON key in canonical read path: {e}"))?;
                     if *pos >= bytes.len() || bytes[*pos] != b']' {
-                        return Err("expected ']' after quoted key in canonical read path".to_owned());
+                        return Err(
+                            "expected ']' after quoted key in canonical read path".to_owned()
+                        );
                     }
                     *pos += 1;
                     return Ok(ReadPathSegment::Key(key));
@@ -486,21 +487,11 @@ fn walk(expr: &Expr, deps: &mut Dependencies, bindings: &mut Bindings) -> Origin
             if name == "instance"
                 && let Some(instance) = arg
             {
-                let path = ReadPath::new(
-                    tail.iter()
-                        .cloned()
-                        .map(ReadPathSegment::Key)
-                        .collect(),
-                );
+                let path = ReadPath::new(tail.iter().cloned().map(ReadPathSegment::Key).collect());
                 return vec![Origin::Path(Root::Instance(instance.clone()), path)];
             }
             if name == "current" && !*called && arg.is_none() {
-                let path = ReadPath::new(
-                    tail.iter()
-                        .cloned()
-                        .map(ReadPathSegment::Key)
-                        .collect(),
-                );
+                let path = ReadPath::new(tail.iter().cloned().map(ReadPathSegment::Key).collect());
                 return vec![Origin::Path(Root::CurrentRow, path)];
             }
         }

@@ -161,7 +161,10 @@ fn literal_instance_keys_stay_distinct_from_array_subscripts_and_wildcards() {
         dependencies_to_json_value(&indexed_deps)["instanceReads"],
         json!({"source": ["rows[1].code"]})
     );
-    assert_ne!(literal_star_deps.instance_reads, projected_deps.instance_reads);
+    assert_ne!(
+        literal_star_deps.instance_reads,
+        projected_deps.instance_reads
+    );
     assert_eq!(
         dependencies_to_json_value(&literal_star_deps)["instanceReads"],
         json!({"source": ["[\"rows[*]\"].code"]})
@@ -215,12 +218,7 @@ fn current_row_reads_preserve_indexed_and_wildcard_suffixes() {
         .collect();
     assert_eq!(
         paths,
-        vec![
-            "[1].bad",
-            "nested",
-            "nested[*].flag",
-            "nested[1].missing",
-        ]
+        vec!["[1].bad", "nested", "nested[*].flag", "nested[1].missing",]
     );
     assert!(deps.current_reads.contains(&ReadPath::new(vec![
         ReadPathSegment::Key("nested".into()),
@@ -237,12 +235,30 @@ fn read_path_canonical_round_trip_handles_edge_cases() {
         (vec![], ""),
         (vec![S::Key("".into())], "[\"\"]"),
         (vec![S::Key("a".into()), S::Key("".into())], "a[\"\"]"),
-        (vec![S::Key("rows[1]".into()), S::Key("code".into())], "[\"rows[1]\"].code"),
-        (vec![S::Key("rows".into()), S::Index(1), S::Key("code".into())], "rows[1].code"),
-        (vec![S::Key("rows[*]".into()), S::Key("code".into())], "[\"rows[*]\"].code"),
-        (vec![S::Key("rows".into()), S::Wildcard, S::Key("code".into())], "rows[*].code"),
-        (vec![S::Key("a.b".into()), S::Key("c".into())], "[\"a.b\"].c"),
-        (vec![S::Key("a".into()), S::Key("b".into()), S::Key("c".into())], "a.b.c"),
+        (
+            vec![S::Key("rows[1]".into()), S::Key("code".into())],
+            "[\"rows[1]\"].code",
+        ),
+        (
+            vec![S::Key("rows".into()), S::Index(1), S::Key("code".into())],
+            "rows[1].code",
+        ),
+        (
+            vec![S::Key("rows[*]".into()), S::Key("code".into())],
+            "[\"rows[*]\"].code",
+        ),
+        (
+            vec![S::Key("rows".into()), S::Wildcard, S::Key("code".into())],
+            "rows[*].code",
+        ),
+        (
+            vec![S::Key("a.b".into()), S::Key("c".into())],
+            "[\"a.b\"].c",
+        ),
+        (
+            vec![S::Key("a".into()), S::Key("b".into()), S::Key("c".into())],
+            "a.b.c",
+        ),
         (vec![S::Key("a".into()), S::Key("1".into())], "a.1"),
         (vec![S::Key("a".into()), S::Index(1)], "a[1]"),
         (vec![S::Key("a\"b\\c".into())], "[\"a\\\"b\\\\c\"]"),

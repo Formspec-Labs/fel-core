@@ -102,7 +102,8 @@ fn subject_preserves_identity_values_and_matches_instance_rows() {
     env.subject_keys.insert("period".into(), num(2026));
     env.set_field("orgId", s("editable"));
     env.set_meta("orgId", s("metadata"));
-    let list = exact_json::native_json!({"organizations": [{"orgId": "other"}, {"orgId": "00123"}]});
+    let list =
+        exact_json::native_json!({"organizations": [{"orgId": "other"}, {"orgId": "00123"}]});
     env.set_instance("orgList", exact_json::to_fel(&list).unwrap());
 
     assert_eq!(eval_value("subject('orgId')", &env), s("00123"));
