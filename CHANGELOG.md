@@ -8,6 +8,16 @@ conformance corpus.
 
 ## [Unreleased]
 
+### Changed
+
+- `matches()` now uses linear-time `regex-lite` across both native and `wasm32` targets instead of `regex` on native and a JavaScript `RegExp` bridge on `wasm32`, restoring cross-target ReDoS safety and identical ASCII `\d`/`\w` semantics.
+- Gated the `wasm32` `Intl.PluralRules` host bridge behind the opt-in `wasm-js-plural` feature (default `cldr-plural`) so plain `wasm32` consumers instantiate with zero JavaScript host imports.
+
+### Fixed
+
+- Upgraded `serde` (`1.0.230`) and `serde_json` (`1.0.157`, `RUSTSEC-2026-0659`) and replaced `exact_json::from_str` with a single-pass RFC 8259 scanner so objects containing `$serde_json::private::RawValue` keys continue parsing cleanly under `serde_json >= 1.0.156`.
+- `conformance/cel/check-wasm.sh` now resolves rustup's bundled `llvm-ar` automatically when `llvm-ar` is not on `PATH`.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

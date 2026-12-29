@@ -56,7 +56,11 @@ Uses `rust_decimal` for base-10 arithmetic per spec S3.4.1 (minimum 18 significa
 
 ### [`dependencies`](dependencies.md)
 
-*1 struct, 3 functions*
+*1 enum, 2 structs, 3 functions*
+
+### [`dependencies::ReadPath`](dependencies/ReadPath.md)
+
+*2 functions*
 
 ### [`environment`](environment.md)
 
@@ -65,6 +69,10 @@ Uses `rust_decimal` for base-10 arithmetic per spec S3.4.1 (minimum 18 significa
 ### [`error`](error.md)
 
 *3 structs, 4 enums, 5 functions*
+
+### [`error::MissingTimezoneContextError`](error/MissingTimezoneContextError.md)
+
+*1 function*
 
 ### [`evaluator`](evaluator.md)
 
@@ -78,17 +86,25 @@ Uses `rust_decimal` for base-10 arithmetic per spec S3.4.1 (minimum 18 significa
 
 *1 constant, 1 enum, 2 traits, 4 functions, 7 structs*
 
+### [`evaluator::core::MapEnvironment`](evaluator/core/MapEnvironment.md)
+
+*3 functions*
+
 ### [`exact_json`](exact_json.md)
 
 *1 enum, 1 struct, 1 trait, 1 type alias, 7 functions*
 
 ### [`extensions::catalog`](extensions/catalog.md)
 
-*4 functions*
+*5 functions*
 
 ### [`extensions::registry`](extensions/registry.md)
 
 *1 struct, 1 trait, 2 enums, 2 functions*
+
+### [`extensions::registry::ExtensionRegistry`](extensions/registry/ExtensionRegistry.md)
+
+*2 functions*
 
 ### [`extensions::schema`](extensions/schema.md)
 
@@ -110,6 +126,10 @@ Uses `rust_decimal` for base-10 arithmetic per spec S3.4.1 (minimum 18 significa
 
 *1 enum, 4 structs, 5 functions*
 
+### [`lexer::Lexer`](lexer/Lexer.md)
+
+*1 function*
+
 ### [`parser`](parser.md)
 
 *1 enum, 2 functions, 2 structs*
@@ -125,6 +145,14 @@ Uses `rust_decimal` for base-10 arithmetic per spec S3.4.1 (minimum 18 significa
 ### [`types`](types.md)
 
 *2 enums, 2 structs, 5 functions*
+
+### [`types::CurrencyCode`](types/CurrencyCode.md)
+
+*1 function*
+
+### [`types::Value`](types/Value.md)
+
+*1 function*
 
 ### [`wire_style`](wire_style.md)
 
@@ -352,11 +380,11 @@ Binary and logical operators (precedence enforced in the parser).
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> BinaryOp`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &BinaryOp) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -395,11 +423,11 @@ Shape follows `specs/fel/fel-grammar.llm.md` in the Formspec repo.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Expr`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Expr) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -417,11 +445,11 @@ A path segment for field references and postfix access (`$a.b`, `$a[1]`, `$a[*]`
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> PathSegment`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &PathSegment) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -440,11 +468,11 @@ Unary operators (`not`, unary `-`).
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> UnaryOp`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &UnaryOp) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 ---
 
@@ -624,6 +652,11 @@ fn json_to_fel(val: &serde_json::Value) -> crate::types::Value
 **Structs**
 
 - [`Dependencies`](#dependencies) - Dependencies extracted from a FEL expression.
+- [`ReadPath`](#readpath) - A sequence of typed read path segments.
+
+**Enums**
+
+- [`ReadPathSegment`](#readpathsegment) - One typed step in a statically resolved dependency read path.
 
 **Functions**
 
@@ -642,21 +675,115 @@ Dependencies extracted from a FEL expression.
 **Fields:**
 - `fields: std::collections::HashSet<String>` - Field paths referenced (e.g., `["firstName", "address.city"]`).
 - `context_refs: std::collections::HashSet<String>` - Context references (e.g., `["@current", "@index"]`).
-- `instance_refs: std::collections::HashSet<String>` - Instance references from `@instance('name')`.
+- `instance_reads: std::collections::BTreeMap<String, std::collections::BTreeSet<ReadPath>>` - Typed paths read per statically named instance. An empty [`ReadPath`] covers the whole
+- `function_calls: Vec<(String, usize)>` - Function calls in traversal order, including their argument counts.
 - `has_dynamic_instance: bool` - An instance lookup computes its source name at evaluation time.
+- `self_reads: std::collections::BTreeSet<ReadPath>` - Typed paths relative to the current field, excluding dollars rebound by predicates.
+- `current_reads: std::collections::BTreeSet<ReadPath>` - Typed paths relative to `@current` (the enclosing repeat row), retaining postfix
 - `mip_deps: std::collections::HashSet<String>` - MIP dependencies: fields used in valid/relevant/readonly/required.
 - `has_self_ref: bool` - Whether bare `$` (self-reference) appears.
 - `has_wildcard: bool` - Whether any `[*]` wildcard appears.
 - `uses_prev_next: bool` - Whether prev() or next() is called.
 
+**Methods:**
+
+- `fn functions(self: &Self) -> impl Trait` - Iterate over the functions called in this expression.
+- `fn context_names(self: &Self) -> impl Trait` - Iterate over context names without their call arguments or property paths.
+
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Dependencies`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Default**
-  - `fn default() -> Dependencies`
+  - `fn default() -> Self`
+
+
+
+## fel_core::dependencies::ReadPath
+
+*Struct*
+
+A sequence of typed read path segments.
+
+An empty segment list represents the whole root value (for example, a whole instance or
+an instance read whose path depends on runtime data).
+
+Canonical serialization ([`ReadPath::to_canonical_string`]) is strictly injective and
+round-trips via [`ReadPath::parse_canonical`]:
+- Empty path → `""`
+- Bare [`ReadPathSegment::Key`] matching `[A-Za-z0-9_-]+` → `key` (or `.key` after a segment)
+- Any other [`ReadPathSegment::Key`] → `["<json-escaped-key>"]` (no leading `.`)
+- [`ReadPathSegment::Index`] → `[N]` (no leading `.`)
+- [`ReadPathSegment::Wildcard`] → `[*]` (no leading `.`)
+
+**Methods:**
+
+- `fn new(segments: Vec<ReadPathSegment>) -> Self` - Construct a typed read path from segments.
+- `fn from_dotted_literal_keys(path: &str) -> Self` - Parse a two-argument `instance(name, path)` literal path string into typed literal keys.
+- `fn segments(self: &Self) -> &[ReadPathSegment]` - Borrow the typed segments in this read path.
+- `fn into_segments(self: Self) -> Vec<ReadPathSegment>` - Consume this read path into its typed segments.
+- `fn is_empty(self: &Self) -> bool` - Whether this path represents the whole root value (no child segments).
+- `fn push(self: & mut Self, segment: ReadPathSegment)` - Append a typed segment to this read path.
+- `fn extend_segments<impl IntoIterator<Item = ReadPathSegment>>(self: & mut Self, segments: impl Trait)` - Append all segments from an iterator to this read path.
+- `fn to_canonical_string(self: &Self) -> String` - Serialize to the unambiguous, injective canonical path string.
+- `fn parse_canonical(input: &str) -> Result<Self, String>` - Parse a canonical read path string back into typed segments.
+
+**Traits:** Eq
+
+**Trait Implementations:**
+
+- **Clone**
+  - `fn clone(self: &Self) -> Self`
+- **Debug**
+  - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
+- **Default**
+  - `fn default() -> Self`
+- **Display**
+  - `fn fmt(self: &Self, f: & mut fmt::Formatter) -> fmt::Result`
+- **From**
+  - `fn from(segments: Vec<ReadPathSegment>) -> Self`
+- **Hash**
+  - `fn hash<__H>(self: &Self, state: & mut __H)`
+- **Ord**
+  - `fn cmp(self: &Self, other: &Self) -> Ordering`
+- **PartialEq**
+  - `fn eq(self: &Self, other: &Self) -> bool`
+- **PartialOrd**
+  - `fn partial_cmp(self: &Self, other: &Self) -> Option<Ordering>`
+- **Serialize**
+  - `fn serialize<S>(self: &Self, serializer: S) -> Result<<S as >::Ok, <S as >::Error>`
+
+
+
+## fel_core::dependencies::ReadPathSegment
+
+*Enum*
+
+One typed step in a statically resolved dependency read path.
+
+Keeps literal object keys (such as `instance('source', 'rows[1].code')`, which reads the
+literal property key `"rows[1]"` followed by `"code"`) distinct from 1-based FEL array
+subscripts (`@instance('source').rows[1].code`) and wildcard element projections (`[*]`).
+
+**Variants:**
+- `Key(String)` - A literal object property key (never re-parsed as bracket syntax).
+- `Index(usize)` - A 1-based FEL array subscript (`[1]`, `[2]`, ...).
+- `Wildcard` - A wildcard element projection (`[*]`).
+
+**Traits:** Eq
+
+**Trait Implementations:**
+
+- **Clone**
+  - `fn clone(self: &Self) -> Self`
+- **Debug**
+  - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
+- **Hash**
+  - `fn hash<__H>(self: &Self, state: & mut __H)`
+- **PartialEq**
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -692,6 +819,50 @@ Extract dependencies from an AST expression.
 
 ```rust
 fn extract_dependencies(expr: &crate::ast::Expr) -> Dependencies
+```
+
+---
+
+## Source: fel_core/dependencies/ReadPath.md
+
+**fel_core > dependencies > ReadPath**
+
+# Module: dependencies::ReadPath
+
+## Contents
+
+**Functions**
+
+- [`parse_canonical`](#parse_canonical) - Parse a canonical read path string back into typed segments.
+- [`to_canonical_string`](#to_canonical_string) - Serialize to the unambiguous, injective canonical path string.
+
+---
+
+## fel_core::dependencies::ReadPath::parse_canonical
+
+*Function*
+
+Parse a canonical read path string back into typed segments.
+
+# Errors
+
+Returns an error description if `input` is not a valid canonical encoding produced by
+[`ReadPath::to_canonical_string`].
+
+```rust
+fn parse_canonical(input: &str) -> Result<Self, String>
+```
+
+
+
+## fel_core::dependencies::ReadPath::to_canonical_string
+
+*Function*
+
+Serialize to the unambiguous, injective canonical path string.
+
+```rust
+fn to_canonical_string(self: &Self) -> String
 ```
 
 ---
@@ -797,7 +968,7 @@ XForms Model Item Properties for a single field path.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> MipState`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Default**
@@ -821,7 +992,7 @@ Repeat-group iteration context (§4.3).
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> RepeatContext`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 
@@ -900,7 +1071,7 @@ A non-fatal diagnostic recorded during evaluation.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Diagnostic`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 
@@ -927,11 +1098,11 @@ or renaming is a breaking change.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> DiagnosticKind`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &DiagnosticKind) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -949,7 +1120,7 @@ Failure from [`crate::parse`] or fatal-style evaluation errors surfaced as `Err`
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Error`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
@@ -983,13 +1154,13 @@ the refusal without parsing message strings.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> MissingTimezoneContextError`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
   - `fn fmt(self: &Self, f: & mut fmt::Formatter) -> fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &MissingTimezoneContextError) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1016,11 +1187,11 @@ timezone. Hosts surface their own variant from
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> MissingTimezoneContextReason`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &MissingTimezoneContextReason) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1046,13 +1217,13 @@ Lex or parse failure with optional source span (Unicode scalar indices into the 
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> ParseError`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
   - `fn fmt(self: &Self, f: & mut fmt::Formatter) -> fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &ParseError) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1076,11 +1247,11 @@ Diagnostic severity for tooling and JSON wire format.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Severity`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Severity) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1140,6 +1311,32 @@ Names from `undefined function: …` diagnostics (host bindings reject these as 
 
 ```rust
 fn undefined_function_names_from_diagnostics(diagnostics: &[Diagnostic]) -> Vec<String>
+```
+
+---
+
+## Source: fel_core/error/MissingTimezoneContextError.md
+
+**fel_core > error > MissingTimezoneContextError**
+
+# Module: error::MissingTimezoneContextError
+
+## Contents
+
+**Functions**
+
+- [`not_configured`](#not_configured) - Constructs the common `NotConfigured` case.
+
+---
+
+## fel_core::error::MissingTimezoneContextError::not_configured
+
+*Function*
+
+Constructs the common `NotConfigured` case.
+
+```rust
+fn not_configured() -> Self
 ```
 
 ---
@@ -1204,11 +1401,11 @@ Which resource limit was hit.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> BudgetExceededKind`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &BudgetExceededKind) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1234,7 +1431,7 @@ Hard cap on evaluation resource consumption. Exceeding any limit returns `Err(Bu
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> EvalBudget`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 
@@ -1299,11 +1496,11 @@ Materialized host context binding returned by a catalog.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> ContextBinding`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &ContextBinding) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1339,11 +1536,11 @@ Classifies a host context binding root.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> ContextBindingKind`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &ContextBindingKind) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1360,14 +1557,14 @@ No-op host context binding catalog.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> EmptyCatalog`
+  - `fn clone(self: &Self) -> Self`
 - **ContextBindingCatalog**
   - `fn binding_kind(self: &Self, _name: &str) -> Option<ContextBindingKind>`
   - `fn resolve(self: &Self, _name: &str, _arg: Option<&str>) -> Option<Value>`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Default**
-  - `fn default() -> EmptyCatalog`
+  - `fn default() -> Self`
 
 
 
@@ -1413,7 +1610,7 @@ Result of evaluation: a value plus any accumulated diagnostics.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> EvalResult`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 
@@ -1468,13 +1665,13 @@ A field reference the host could not resolve.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> FieldError`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
   - `fn fmt(self: &Self, formatter: & mut std::fmt::Formatter) -> std::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &FieldError) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -1572,6 +1769,65 @@ fn resolve_value_segments(value: &Value, path: &[PathSegment]) -> Result<Value, 
 
 ---
 
+## Source: fel_core/evaluator/core/MapEnvironment.md
+
+**fel_core > evaluator > core > MapEnvironment**
+
+# Module: evaluator::core::MapEnvironment
+
+## Contents
+
+**Functions**
+
+- [`new`](#new) - Empty field map.
+- [`with_current_datetime`](#with_current_datetime) - Override the environment clock used by `today()` and `now()`.
+- [`without_clock`](#without_clock) - Remove the environment clock so `today()` / `now()` produce the
+
+---
+
+## fel_core::evaluator::core::MapEnvironment::new
+
+*Function*
+
+Empty field map.
+
+```rust
+fn new() -> Self
+```
+
+
+
+## fel_core::evaluator::core::MapEnvironment::with_current_datetime
+
+*Function*
+
+Override the environment clock used by `today()` and `now()`.
+
+Passing `None` removes the clock so calls to `today()` / `now()`
+surface `MissingTimezoneContextError::NotConfigured`. Prefer the
+readable [`MapEnvironment::without_clock`] constructor at call
+sites that intend to exercise the no-clock contract.
+
+```rust
+fn with_current_datetime(self: Self, current_datetime: Option<Date>) -> Self
+```
+
+
+
+## fel_core::evaluator::core::MapEnvironment::without_clock
+
+*Function*
+
+Remove the environment clock so `today()` / `now()` produce the
+`MissingTimezoneContext` diagnostic. Read-aloud companion to
+[`MapEnvironment::with_current_datetime`] for the `None` case.
+
+```rust
+fn without_clock(self: Self) -> Self
+```
+
+---
+
 ## Source: fel_core/exact_json.md
 
 **fel_core > exact_json**
@@ -1592,8 +1848,8 @@ fn resolve_value_segments(value: &Value, path: &[PathSegment]) -> Result<Value, 
 
 - [`check_decimal_range`](#check_decimal_range) - Check arithmetic range without allocating a second tree of FEL values.
 - [`from_fel`](#from_fel) - Encode FEL values as schema-compliant JSON, with exact numbers and string money amounts.
-- [`from_str`](#from_str) - Parse JSON through serde, preserving number tokens and object identity.
-- [`from_value`](#from_value) - Deserialize an exact tree through JSON text, preserving numeric tokens.
+- [`from_str`](#from_str) - Parse JSON, preserving exact number tokens and ordinary object identity.
+- [`from_value`](#from_value) - Deserialize an exact tree into a typed value, preserving exact nested [`Value`]s.
 - [`to_fel`](#to_fel) - Decode ordinary JSON without interpreting any object as a typed wire marker.
 - [`to_fel_wire`](#to_fel_wire) - Adapt exact tokens to FEL's explicitly tagged host protocol.
 - [`to_value`](#to_value) - Serialize a value directly into an exact JSON tree.
@@ -1659,7 +1915,7 @@ A validated JSON number, retaining its original decimal digits.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Number`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
@@ -1718,11 +1974,11 @@ JSON's six value kinds; a number is never an ordinary object or string.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Value`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Default**
-  - `fn default() -> Value`
+  - `fn default() -> Self`
 - **Deserialize**
   - `fn deserialize<D>(deserializer: D) -> Result<Self, <D as >::Error>`
 - **Display**
@@ -1748,7 +2004,7 @@ JSON's six value kinds; a number is never an ordinary object or string.
 - **PartialEq**
   - `fn eq(self: &Self, other: &&str) -> bool`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Value) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 - **PartialEq**
   - `fn eq(self: &Self, other: &serde_json::Value) -> bool`
 - **Serialize**
@@ -1787,10 +2043,15 @@ fn from_fel(value: &crate::Value) -> Value
 
 *Function*
 
-Parse JSON through serde, preserving number tokens and object identity.
+Parse JSON, preserving exact number tokens and ordinary object identity.
+
+Uses a single-pass RFC 8259 scanner that delegates leaf strings and numbers to
+`serde_json` so object keys resembling internal `serde_json` raw-value markers
+remain ordinary JSON objects even under `serde_json >= 1.0.156`.
 
 # Errors
-Rejects malformed JSON and nesting deeper than serde_json's default limit.
+Rejects malformed JSON and container nesting reaching `serde_json`'s 128-level
+recursion limit (accepts up to 127 nested arrays/objects, rejects 128+).
 
 ```rust
 fn from_str(text: &str) -> Result<Value, serde_json::Error>
@@ -1802,7 +2063,11 @@ fn from_str(text: &str) -> Result<Value, serde_json::Error>
 
 *Function*
 
-Deserialize an exact tree through JSON text, preserving numeric tokens.
+Deserialize an exact tree into a typed value, preserving exact nested [`Value`]s.
+
+Drives serde directly from the [`Value`] tree so nested [`Value`] fields keep
+both exact numeric tokens and literal `"$serde_json::private::RawValue"` keys
+under `serde_json >= 1.0.156`.
 
 # Errors
 Returns errors when the target cannot represent the JSON value.
@@ -1872,6 +2137,7 @@ fn to_value<T>(value: &T) -> Result<Value, serde_json::Error>
 - [`builtin_arity_mismatches`](#builtin_arity_mismatches) - Arity diagnostics for every built-in call in `expr` the evaluator would refuse, in source order.
 - [`builtin_function_catalog`](#builtin_function_catalog) - Slice of all built-in functions.
 - [`builtin_function_catalog_for`](#builtin_function_catalog_for) - Catalog filtered to entries reachable from `package`.
+- [`visit_function_calls`](#visit_function_calls) - Call `visit` with the name and argument count of every function call in `expr`.
 
 ---
 
@@ -1936,6 +2202,18 @@ any non-formspec [`crate::Environment`] implementation.
 fn builtin_function_catalog_for(package: Package) -> impl Trait
 ```
 
+
+
+## fel_core::extensions::catalog::visit_function_calls
+
+*Function*
+
+Call `visit` with the name and argument count of every function call in `expr`.
+
+```rust
+fn visit_function_calls<impl FnMut(&str, usize)>(expr: &crate::ast::Expr, visit: & mut impl Trait)
+```
+
 ---
 
 ## Source: fel_core/extensions/registry.md
@@ -1981,11 +2259,11 @@ Result of [`ExtensionRegistry::call`].
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> ExtensionCallOutcome`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &ExtensionCallOutcome) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2003,7 +2281,7 @@ Error type for extension registration failures.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> ExtensionError`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
@@ -2081,6 +2359,51 @@ Checks that `name` may be registered: neither a reserved word nor a built-in (Co
 
 ```rust
 fn check_extension_name(name: &str) -> Result<(), ExtensionError>
+```
+
+---
+
+## Source: fel_core/extensions/registry/ExtensionRegistry.md
+
+**fel_core > extensions > registry > ExtensionRegistry**
+
+# Module: extensions::registry::ExtensionRegistry
+
+## Contents
+
+**Functions**
+
+- [`call`](#call) - Call an extension function with null propagation.
+- [`register`](#register) - Register an extension function.
+
+---
+
+## fel_core::extensions::registry::ExtensionRegistry::call
+
+*Function*
+
+Call an extension function with null propagation.
+
+Returns [`ExtensionCallOutcome::NotFound`] if the extension is not registered.
+Returns [`ExtensionCallOutcome::ArityMismatch`] when `args.len()` is outside
+the bounds recorded at registration (caller should emit the message and yield null).
+
+```rust
+fn call(self: &Self, name: &str, args: &[TypeValue]) -> ExtensionCallOutcome
+```
+
+
+
+## fel_core::extensions::registry::ExtensionRegistry::register
+
+*Function*
+
+Register an extension function.
+
+Returns an error if the name conflicts with a reserved word or built-in.
+
+```rust
+fn register<impl Into<String>, impl Fn(&[TypeValue]) -> TypeValue + Send + Sync + 'static>(self: & mut Self, name: impl Trait, min_args: usize, max_args: Option<usize>, func: impl Trait) -> Result<(), ExtensionError>
 ```
 
 ---
@@ -2205,7 +2528,7 @@ Emit [`crate::extensions::emit_schema_json`] to regenerate
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> BuiltinFunctionCatalogEntry`
+  - `fn clone(self: &Self) -> Self`
 
 
 
@@ -2225,7 +2548,7 @@ One worked example attached to a built-in function.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Example`
+  - `fn clone(self: &Self) -> Self`
 
 
 
@@ -2278,11 +2601,11 @@ FEL type identifier used in structured catalog entries.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> FelType`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &FelType) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2306,11 +2629,11 @@ groups, instances, locale) and are no-ops against [`crate::MapEnvironment`].
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Package`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Package) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2333,7 +2656,7 @@ One parameter in a built-in function signature.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Parameter`
+  - `fn clone(self: &Self) -> Self`
 
 ---
 
@@ -2417,11 +2740,11 @@ Outcome of parsing an ISO 8601 duration for FEL.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> IsoDurationParse`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &IsoDurationParse) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2513,11 +2836,11 @@ One lexeme from [`tokenize`] for host bindings and tooling (stable type names + 
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> PositionedToken`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &PositionedToken) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2534,7 +2857,7 @@ Span in the original source, in Unicode scalar (char) indices: inclusive start, 
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Span`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 
@@ -2553,7 +2876,7 @@ A [`Token`] with its [`Span`].
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> SpannedToken`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 
@@ -2613,11 +2936,11 @@ Lexical token for FEL source (literals, keywords, operators, punctuation).
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Token`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Token) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2686,6 +3009,32 @@ fn tokenize_to_json_value_styled(input: &str, style: crate::wire_style::JsonWire
 
 ---
 
+## Source: fel_core/lexer/Lexer.md
+
+**fel_core > lexer > Lexer**
+
+# Module: lexer::Lexer
+
+## Contents
+
+**Functions**
+
+- [`tokenize`](#tokenize) - Consume the entire input and return all tokens, ending with [`Token::Eof`].
+
+---
+
+## fel_core::lexer::Lexer::tokenize
+
+*Function*
+
+Consume the entire input and return all tokens, ending with [`Token::Eof`].
+
+```rust
+fn tokenize(self: & mut Self) -> Result<Vec<SpannedToken>, ParseError>
+```
+
+---
+
 ## Source: fel_core/parser.md
 
 **fel_core > parser**
@@ -2739,11 +3088,11 @@ Reference syntax the FEL parser located. Consumers decide which sites to act on.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> SiteKind`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &SiteKind) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2762,11 +3111,11 @@ A reference-bearing part of a parsed expression, with its UTF-8 byte range.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> SourceSite`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &SourceSite) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2869,13 +3218,13 @@ error-explainer) can render the sequence top-to-bottom to reconstruct
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Trace`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Default**
-  - `fn default() -> Trace`
+  - `fn default() -> Self`
 - **Serialize**
-  - `fn serialize<__S>(self: &Self, __serializer: __S) -> _serde::__private229::Result<<__S as >::Ok, <__S as >::Error>`
+  - `fn serialize<__S>(self: &Self, __serializer: __S) -> _serde::__private230::Result<<__S as >::Ok, <__S as >::Error>`
 
 
 
@@ -2899,11 +3248,11 @@ rather than emitting noise — correctness over completeness.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> TraceStep`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Serialize**
-  - `fn serialize<__S>(self: &Self, __serializer: __S) -> _serde::__private229::Result<<__S as >::Ok, <__S as >::Error>`
+  - `fn serialize<__S>(self: &Self, __serializer: __S) -> _serde::__private230::Result<<__S as >::Ok, <__S as >::Error>`
 
 ---
 
@@ -2953,7 +3302,7 @@ ISO 4217 alphabetic currency code (three ASCII letters), normalized to uppercase
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> CurrencyCode`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
@@ -2961,7 +3310,7 @@ ISO 4217 alphabetic currency code (three ASCII letters), normalized to uppercase
 - **Hash**
   - `fn hash<__H>(self: &Self, state: & mut __H)`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &CurrencyCode) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -2990,11 +3339,11 @@ Calendar date or date-time (no timezone model; used by date functions).
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Date`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Date) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -3013,11 +3362,11 @@ Monetary value with ISO currency code.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Money`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &Money) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 
 
@@ -3052,7 +3401,7 @@ Runtime value for FEL evaluation (mirrors JSON + dates + money).
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> Value`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **Display**
@@ -3135,6 +3484,58 @@ fn value_size_estimate(val: &Value) -> u64
 
 ---
 
+## Source: fel_core/types/CurrencyCode.md
+
+**fel_core > types > CurrencyCode**
+
+# Module: types::CurrencyCode
+
+## Contents
+
+**Functions**
+
+- [`parse`](#parse) - Parses a three-letter ISO code; accepts any casing.
+
+---
+
+## fel_core::types::CurrencyCode::parse
+
+*Function*
+
+Parses a three-letter ISO code; accepts any casing.
+
+```rust
+fn parse(s: &str) -> Option<Self>
+```
+
+---
+
+## Source: fel_core/types/Value.md
+
+**fel_core > types > Value**
+
+# Module: types::Value
+
+## Contents
+
+**Functions**
+
+- [`type_name`](#type_name) - Lowercase FEL type name for error messages.
+
+---
+
+## fel_core::types::Value::type_name
+
+*Function*
+
+Lowercase FEL type name for error messages.
+
+```rust
+fn type_name(self: &Self) -> &'static str
+```
+
+---
+
 ## Source: fel_core/wire_style.md
 
 **fel_core > wire_style**
@@ -3164,10 +3565,10 @@ JSON object key style for WASM (`camelCase`) vs Python (`snake_case`) bindings.
 **Trait Implementations:**
 
 - **Clone**
-  - `fn clone(self: &Self) -> JsonWireStyle`
+  - `fn clone(self: &Self) -> Self`
 - **Debug**
   - `fn fmt(self: &Self, f: & mut $crate::fmt::Formatter) -> $crate::fmt::Result`
 - **PartialEq**
-  - `fn eq(self: &Self, other: &JsonWireStyle) -> bool`
+  - `fn eq(self: &Self, other: &Self) -> bool`
 
 ---
