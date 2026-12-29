@@ -4,9 +4,23 @@ set -eu
 cd "$(dirname "$0")/../.."
 target=wasm32-unknown-unknown
 build_dir=${CARGO_TARGET_DIR:-target}
-export AR_wasm32_unknown_unknown=${AR_wasm32_unknown_unknown:-llvm-ar}
-if ! command -v "$AR_wasm32_unknown_unknown" >/dev/null; then
-    echo 'Set AR_wasm32_unknown_unknown to the path to llvm-ar.' >&2
+if [ -z "${AR_wasm32_unknown_unknown:-}" ]; then
+    if command -v llvm-ar >/dev/null 2>&1; then
+        AR_wasm32_unknown_unknown=llvm-ar
+    else
+        sysroot=$(rustc --print sysroot)
+        host=$(rustc -vV | sed -n 's/^host: //p')
+        rustup_llvm_ar="$sysroot/lib/rustlib/$host/bin/llvm-ar"
+        if [ -x "$rustup_llvm_ar" ]; then
+            AR_wasm32_unknown_unknown=$rustup_llvm_ar
+        else
+            AR_wasm32_unknown_unknown=llvm-ar
+        fi
+    fi
+fi
+export AR_wasm32_unknown_unknown
+if ! command -v "$AR_wasm32_unknown_unknown" >/dev/null 2>&1 && [ ! -x "$AR_wasm32_unknown_unknown" ]; then
+    echo 'Set AR_wasm32_unknown_unknown to the path to llvm-ar (or install the rustup llvm-tools component).' >&2
     exit 1
 fi
 cargo fetch --locked --target "$target"

@@ -321,49 +321,191 @@ impl Serialize for Value {
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = Box::<RawValue>::deserialize(deserializer)?;
-        parse_raw(&raw, 0).map_err(serde::de::Error::custom)
+        from_str(raw.get()).map_err(serde::de::Error::custom)
     }
 }
 
-/// Parse JSON through serde, preserving number tokens and object identity.
+/// Parse JSON, preserving exact number tokens and ordinary object identity.
+///
+/// Uses a single-pass RFC 8259 scanner that delegates leaf strings and numbers to
+/// `serde_json` so object keys resembling internal `serde_json` raw-value markers
+/// remain ordinary JSON objects even under `serde_json >= 1.0.156`.
 ///
 /// # Errors
-/// Rejects malformed JSON and nesting deeper than serde_json's default limit.
+/// Rejects malformed JSON and nesting deeper than `serde_json`'s 128-level limit.
 pub fn from_str(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(text)
+    let mut parser = ExactJsonParser::new(text);
+    let value = parser.parse_value(0)?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(json_err("trailing characters"));
+    }
+    Ok(value)
 }
 
-/// Decode one raw JSON value, keeping number tokens, up to 128 levels deep.
-fn parse_raw(raw: &RawValue, depth: usize) -> Result<Value, serde_json::Error> {
-    if depth > 128 {
-        return Err(<serde_json::Error as serde::de::Error>::custom(
-            "JSON nesting limit exceeded",
-        ));
+/// Matches `serde_json`'s default recursion limit for nested arrays and objects.
+const MAX_JSON_DEPTH: usize = 128;
+
+/// Construct a custom `serde_json::Error` from a static message.
+fn json_err(message: &str) -> serde_json::Error {
+    <serde_json::Error as serde::de::Error>::custom(message)
+}
+
+/// Single-pass RFC 8259 scanner preserving exact numeric tokens.
+struct ExactJsonParser<'a> {
+    /// Original UTF-8 JSON source text.
+    text: &'a str,
+    /// Raw byte view of `text`.
+    bytes: &'a [u8],
+    /// Current byte cursor into `bytes`.
+    pos: usize,
+}
+
+impl<'a> ExactJsonParser<'a> {
+    /// Create a parser positioned at the start of `text`.
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
     }
-    Ok(match raw.get().as_bytes()[0] {
-        b'{' => {
-            let members: Map<String, Box<RawValue>> = serde_json::from_str(raw.get())?;
-            Value::Object(
-                members
-                    .into_iter()
-                    .map(|(key, raw)| Ok((key, parse_raw(&raw, depth + 1)?)))
-                    .collect::<Result<_, serde_json::Error>>()?,
-            )
+
+    /// Advance past RFC 8259 insignificant whitespace bytes.
+    fn skip_ws(&mut self) {
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                self.pos += 1;
+            } else {
+                break;
+            }
         }
-        b'[' => {
-            let elements: Vec<Box<RawValue>> = serde_json::from_str(raw.get())?;
-            Value::Array(
-                elements
-                    .iter()
-                    .map(|raw| parse_raw(raw, depth + 1))
-                    .collect::<Result<_, _>>()?,
-            )
+    }
+
+    /// Inspect the next unread byte without consuming it.
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    /// Parse one JSON value at nesting `depth`.
+    fn parse_value(&mut self, depth: usize) -> Result<Value, serde_json::Error> {
+        if depth > MAX_JSON_DEPTH {
+            return Err(json_err("JSON nesting limit exceeded"));
         }
-        b'"' => Value::String(serde_json::from_str(raw.get())?),
-        b't' | b'f' => Value::Bool(serde_json::from_str(raw.get())?),
-        b'n' => Value::Null,
-        _ => Value::Number(raw.get().parse()?),
-    })
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => self.parse_object(depth + 1),
+            Some(b'[') => self.parse_array(depth + 1),
+            Some(b'"') => self.parse_string().map(Value::String),
+            Some(b't') => self.expect_literal(b"true", Value::Bool(true)),
+            Some(b'f') => self.expect_literal(b"false", Value::Bool(false)),
+            Some(b'n') => self.expect_literal(b"null", Value::Null),
+            Some(b'-' | b'0'..=b'9') => self.parse_number().map(Value::Number),
+            _ => Err(json_err("expected a JSON value")),
+        }
+    }
+
+    /// Match an exact keyword literal (`true`, `false`, or `null`).
+    fn expect_literal(&mut self, literal: &[u8], value: Value) -> Result<Value, serde_json::Error> {
+        if self.bytes[self.pos..].starts_with(literal) {
+            self.pos += literal.len();
+            Ok(value)
+        } else {
+            Err(json_err("invalid JSON literal"))
+        }
+    }
+
+    /// Scan and unescape a JSON string literal via `serde_json`.
+    fn parse_string(&mut self) -> Result<String, serde_json::Error> {
+        let start = self.pos;
+        if self.peek() != Some(b'"') {
+            return Err(json_err("expected a JSON string"));
+        }
+        self.pos += 1;
+        while let Some(&b) = self.bytes.get(self.pos) {
+            match b {
+                b'\\' => {
+                    self.pos += 2;
+                    if self.pos > self.bytes.len() {
+                        return Err(json_err("unterminated JSON string escape"));
+                    }
+                }
+                b'"' => {
+                    self.pos += 1;
+                    return serde_json::from_str(&self.text[start..self.pos]);
+                }
+                _ => self.pos += 1,
+            }
+        }
+        Err(json_err("unterminated JSON string"))
+    }
+
+    /// Scan and validate an exact JSON number token.
+    fn parse_number(&mut self) -> Result<Number, serde_json::Error> {
+        let start = self.pos;
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        self.text[start..self.pos].parse()
+    }
+
+    /// Parse a JSON array at nesting `next_depth`.
+    fn parse_array(&mut self, next_depth: usize) -> Result<Value, serde_json::Error> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(Value::Array(items));
+        }
+        loop {
+            items.push(self.parse_value(next_depth)?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(Value::Array(items));
+                }
+                _ => return Err(json_err("expected ',' or ']' in JSON array")),
+            }
+        }
+    }
+
+    /// Parse a JSON object at nesting `next_depth`.
+    fn parse_object(&mut self, next_depth: usize) -> Result<Value, serde_json::Error> {
+        self.pos += 1;
+        let mut members = Map::new();
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(Value::Object(members));
+        }
+        loop {
+            self.skip_ws();
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return Err(json_err("expected ':' after JSON object key"));
+            }
+            self.pos += 1;
+            let value = self.parse_value(next_depth)?;
+            members.insert(key, value);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(Value::Object(members));
+                }
+                _ => return Err(json_err("expected ',' or '}' in JSON object")),
+            }
+        }
+    }
 }
 
 /// Convert an already parsed value, preserving only the digits it still contains.

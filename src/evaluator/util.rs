@@ -1,9 +1,15 @@
 // Rust guideline compliant 2026-02-21
 #![allow(clippy::missing_docs_in_private_items)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    feature = "cldr-plural",
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
 use intl_pluralrules::{PluralCategory, PluralRuleType, PluralRules};
 use rust_decimal::Decimal;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    feature = "cldr-plural",
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
 use unic_langid::{LanguageIdentifier, langid};
 
 use crate::ast::*;
@@ -161,14 +167,20 @@ pub(super) fn parse_time_str(s: &str) -> Option<(i64, i64, i64)> {
     Some((h, m, s))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    feature = "cldr-plural",
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
 #[inline]
 fn en_plural_rules_langid() -> LanguageIdentifier {
     langid!("en")
 }
 
 /// BCP 47 tag for plural rules: empty host locale behaves like `en` (prior hand-rolled default).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    feature = "cldr-plural",
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
 fn language_id_for_plural_rules(locale_str: &str) -> LanguageIdentifier {
     let s = locale_str.trim();
     if s.is_empty() {
@@ -180,7 +192,10 @@ fn language_id_for_plural_rules(locale_str: &str) -> LanguageIdentifier {
 /// Cardinal plural category string for FEL, using CLDR data from `intl_pluralrules`.
 ///
 /// Unknown or unsupported locales fall back to English cardinal rules.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    feature = "cldr-plural",
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
 pub(super) fn fel_cardinal_plural_category(locale_str: &str, n: i64) -> Option<&'static str> {
     let langid = language_id_for_plural_rules(locale_str);
     let rules = PluralRules::create(langid, PluralRuleType::CARDINAL)
@@ -190,7 +205,10 @@ pub(super) fn fel_cardinal_plural_category(locale_str: &str, n: i64) -> Option<&
     Some(plural_category_fel_name(cat))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    feature = "cldr-plural",
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
 fn plural_category_fel_name(cat: PluralCategory) -> &'static str {
     match cat {
         PluralCategory::ZERO => "zero",
@@ -202,17 +220,30 @@ fn plural_category_fel_name(cat: PluralCategory) -> &'static str {
     }
 }
 
+/// Fallback English cardinal rules when neither `cldr-plural` nor `wasm-js-plural` is enabled.
+#[cfg(all(
+    not(feature = "cldr-plural"),
+    not(all(target_arch = "wasm32", feature = "wasm-js-plural"))
+))]
+pub(super) fn fel_cardinal_plural_category(_locale_str: &str, n: i64) -> Option<&'static str> {
+    Some(if n.unsigned_abs() == 1 {
+        "one"
+    } else {
+        "other"
+    })
+}
+
 /// Cardinal plural category string for FEL on `wasm32`, delegating to host `Intl.PluralRules`.
 ///
 /// Preserves exact-tag matching parity with native `intl_pluralrules`: when `Intl.PluralRules`
 /// falls back to a different tag (e.g., stripping a region subtag not carrying distinct CLDR
 /// plural rules) or rejects an invalid tag, English cardinal rules apply.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "wasm-js-plural"))]
 pub(super) fn fel_cardinal_plural_category(locale_str: &str, n: i64) -> Option<&'static str> {
     wasm_plural::select_cardinal(locale_str, n)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "wasm-js-plural"))]
 mod wasm_plural {
     use wasm_bindgen::prelude::*;
 
@@ -276,7 +307,11 @@ mod wasm_plural {
         let Ok(pr) = JsPluralRules::new(&normalized) else {
             return Some(english_cardinal(n));
         };
-        if !pr.resolved_options().locale().eq_ignore_ascii_case(&normalized) {
+        if !pr
+            .resolved_options()
+            .locale()
+            .eq_ignore_ascii_case(&normalized)
+        {
             return Some(english_cardinal(n));
         }
         let category = match pr.select(plural_select_number(n)).as_str() {

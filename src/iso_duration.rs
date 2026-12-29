@@ -408,10 +408,7 @@ mod tests {
         assert_eq!(
             parse_iso8601_duration("P1Y2M3W4DT5H6M7.123S"),
             IsoDurationParse::Milliseconds(
-                (365 + 2 * 30 + 3 * 7 + 4) * 86_400_000
-                    + 5 * 3_600_000
-                    + 6 * 60_000
-                    + 7_123
+                (365 + 2 * 30 + 3 * 7 + 4) * 86_400_000 + 5 * 3_600_000 + 6 * 60_000 + 7_123
             )
         );
         for invalid in [

@@ -1,7 +1,6 @@
 // Rust guideline compliant 2026-02-21
 #![allow(clippy::missing_docs_in_private_items)]
-#[cfg(not(target_arch = "wasm32"))]
-use regex::RegexBuilder;
+use regex_lite::RegexBuilder;
 use rust_decimal::prelude::*;
 
 use crate::ast::*;
@@ -183,8 +182,10 @@ impl<'a> Evaluator<'a> {
     }
 }
 
-/// Evaluates a regular expression match on native targets via the linear-time `regex` crate.
-#[cfg(not(target_arch = "wasm32"))]
+/// Evaluates a regular expression match via linear-time `regex-lite` across all targets.
+///
+/// Using the same NFA engine on native and `wasm32` guarantees cross-runtime parity
+/// and prevents catastrophic backtracking (ReDoS) on adversarial inputs.
 fn regex_is_match(pattern: &str, text: &str) -> Result<bool, String> {
     /// Compiled automaton byte cap preventing oversized regex allocations.
     const REGEX_SIZE_LIMIT_BYTES: usize = 1_000_000;
@@ -193,42 +194,4 @@ fn regex_is_match(pattern: &str, text: &str) -> Result<bool, String> {
         .build()
         .map(|re| re.is_match(text))
         .map_err(|e| e.to_string())
-}
-
-/// Evaluates a regular expression match on `wasm32` via the host JS `RegExp` engine.
-#[cfg(target_arch = "wasm32")]
-fn regex_is_match(pattern: &str, text: &str) -> Result<bool, String> {
-    wasm_regex::is_match(pattern, text)
-}
-
-#[cfg(target_arch = "wasm32")]
-mod wasm_regex {
-    use wasm_bindgen::prelude::*;
-
-    /// Maximum pattern byte length accepted on `wasm32` to guard against oversized pattern compilation.
-    const MAX_WASM_REGEX_PATTERN_BYTES: usize = 8_192;
-
-    #[wasm_bindgen]
-    extern "C" {
-        #[wasm_bindgen(js_name = RegExp)]
-        type JsRegExp;
-
-        #[wasm_bindgen(catch, constructor, js_class = "RegExp")]
-        fn new(pattern: &str, flags: &str) -> Result<JsRegExp, JsValue>;
-
-        #[wasm_bindgen(method)]
-        fn test(this: &JsRegExp, text: &str) -> bool;
-
-        #[wasm_bindgen(js_name = String)]
-        fn js_string(val: &JsValue) -> String;
-    }
-
-    pub(super) fn is_match(pattern: &str, text: &str) -> Result<bool, String> {
-        if pattern.len() > MAX_WASM_REGEX_PATTERN_BYTES {
-            return Err("pattern exceeds maximum length".to_owned());
-        }
-        let re = JsRegExp::new(pattern, "u")
-            .map_err(|err| err.as_string().unwrap_or_else(|| js_string(&err)))?;
-        Ok(re.test(text))
-    }
 }
