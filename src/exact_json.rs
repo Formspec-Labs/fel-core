@@ -318,10 +318,46 @@ impl Serialize for Value {
     }
 }
 
+/// Internal newtype-struct marker allowing [`from_value`] to deserialize
+/// nested [`Value`] fields directly without round-tripping through
+/// `serde_json::value::RawValue`.
+const EXACT_VALUE_TOKEN: &str = "$fel_core::exact_json::Value";
+
+/// Deserialize a [`Value`] while preserving exact numeric tokens.
+///
+/// When called through [`from_value`], deserialization uses an internal fast
+/// path that accepts all RFC 8259 JSON objects (including objects whose first
+/// key is `"$serde_json::private::RawValue"`). When called directly through
+/// `serde_json::from_str`, deserialization delegates to `serde_json::value::RawValue`
+/// to preserve exact digits without enabling `serde_json/arbitrary_precision`;
+/// under `serde_json >= 1.0.156`, callers needing literal
+/// `"$serde_json::private::RawValue"` keys inside typed structs should parse
+/// with [`from_str`] and convert with [`from_value`].
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = Box::<RawValue>::deserialize(deserializer)?;
-        from_str(raw.get()).map_err(serde::de::Error::custom)
+        struct ExactValueVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ExactValueVisitor {
+            type Value = Value;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any valid JSON value")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Value, E> {
+                from_str(text).map_err(E::custom)
+            }
+
+            fn visit_newtype_struct<D: Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<Value, D::Error> {
+                let raw = Box::<RawValue>::deserialize(deserializer)?;
+                from_str(raw.get()).map_err(serde::de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_newtype_struct(EXACT_VALUE_TOKEN, ExactValueVisitor)
     }
 }
 
@@ -332,7 +368,8 @@ impl<'de> Deserialize<'de> for Value {
 /// remain ordinary JSON objects even under `serde_json >= 1.0.156`.
 ///
 /// # Errors
-/// Rejects malformed JSON and nesting deeper than `serde_json`'s 128-level limit.
+/// Rejects malformed JSON and container nesting reaching `serde_json`'s 128-level
+/// recursion limit (accepts up to 127 nested arrays/objects, rejects 128+).
 pub fn from_str(text: &str) -> Result<Value, serde_json::Error> {
     let mut parser = ExactJsonParser::new(text);
     let value = parser.parse_value(0)?;
@@ -343,7 +380,8 @@ pub fn from_str(text: &str) -> Result<Value, serde_json::Error> {
     Ok(value)
 }
 
-/// Matches `serde_json`'s default recursion limit for nested arrays and objects.
+/// Matches `serde_json`'s default recursion limit (127 nested containers allowed;
+/// the 128th nested array or object is rejected).
 const MAX_JSON_DEPTH: usize = 128;
 
 /// Construct a custom `serde_json::Error` from a static message.
@@ -387,11 +425,8 @@ impl<'a> ExactJsonParser<'a> {
         self.bytes.get(self.pos).copied()
     }
 
-    /// Parse one JSON value at nesting `depth`.
+    /// Parse one JSON value at container nesting `depth`.
     fn parse_value(&mut self, depth: usize) -> Result<Value, serde_json::Error> {
-        if depth > MAX_JSON_DEPTH {
-            return Err(json_err("JSON nesting limit exceeded"));
-        }
         self.skip_ws();
         match self.peek() {
             Some(b'{') => self.parse_object(depth + 1),
@@ -453,8 +488,11 @@ impl<'a> ExactJsonParser<'a> {
         self.text[start..self.pos].parse()
     }
 
-    /// Parse a JSON array at nesting `next_depth`.
+    /// Parse a JSON array at container nesting `next_depth`.
     fn parse_array(&mut self, next_depth: usize) -> Result<Value, serde_json::Error> {
+        if next_depth >= MAX_JSON_DEPTH {
+            return Err(json_err("JSON nesting limit exceeded"));
+        }
         self.pos += 1;
         let mut items = Vec::new();
         self.skip_ws();
@@ -476,8 +514,11 @@ impl<'a> ExactJsonParser<'a> {
         }
     }
 
-    /// Parse a JSON object at nesting `next_depth`.
+    /// Parse a JSON object at container nesting `next_depth`.
     fn parse_object(&mut self, next_depth: usize) -> Result<Value, serde_json::Error> {
+        if next_depth >= MAX_JSON_DEPTH {
+            return Err(json_err("JSON nesting limit exceeded"));
+        }
         self.pos += 1;
         let mut members = Map::new();
         self.skip_ws();
@@ -591,14 +632,257 @@ pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::E
     from_str(&serde_json::to_string(value)?)
 }
 
-/// Deserialize an exact tree through JSON text, preserving numeric tokens.
+/// Deserialize an exact tree into a typed value, preserving exact nested [`Value`]s.
+///
+/// Drives serde directly from the [`Value`] tree so nested [`Value`] fields keep
+/// both exact numeric tokens and literal `"$serde_json::private::RawValue"` keys
+/// under `serde_json >= 1.0.156`.
 ///
 /// # Errors
 /// Returns errors when the target cannot represent the JSON value.
 pub fn from_value<T: serde::de::DeserializeOwned>(
     value: impl Into<Value>,
 ) -> Result<T, serde_json::Error> {
-    serde_json::from_str(&value.into().to_string())
+    T::deserialize(ValueDeserializer(value.into()))
+}
+
+/// Serde deserializer walking an owned [`Value`] tree directly.
+struct ValueDeserializer(Value);
+
+impl<'de> Deserializer<'de> for ValueDeserializer {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.0 {
+            Value::Null => visitor.visit_unit(),
+            Value::Bool(v) => visitor.visit_bool(v),
+            Value::Number(n) => {
+                let text = n.as_str();
+                if !text.contains(['.', 'e', 'E']) {
+                    if let Ok(u) = text.parse::<u64>() {
+                        return visitor.visit_u64(u);
+                    }
+                    if let Ok(i) = text.parse::<i64>() {
+                        return visitor.visit_i64(i);
+                    }
+                }
+                let f = n
+                    .as_f64()
+                    .ok_or_else(|| json_err("number out of f64 range"))?;
+                visitor.visit_f64(f)
+            }
+            Value::String(s) => visitor.visit_string(s),
+            Value::Array(items) => visitor.visit_seq(ValueSeqAccess(items.into_iter())),
+            Value::Object(map) => visitor.visit_map(ValueMapAccess {
+                iter: map.into_iter(),
+                value: None,
+            }),
+        }
+    }
+
+    fn deserialize_i128<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if let Value::Number(ref n) = self.0
+            && !n.as_str().contains(['.', 'e', 'E'])
+            && let Ok(v) = n.as_str().parse::<i128>()
+        {
+            return visitor.visit_i128(v);
+        }
+        self.deserialize_any(visitor)
+    }
+
+    fn deserialize_u128<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if let Value::Number(ref n) = self.0
+            && !n.as_str().contains(['.', 'e', 'E'])
+            && let Ok(v) = n.as_str().parse::<u128>()
+        {
+            return visitor.visit_u128(v);
+        }
+        self.deserialize_any(visitor)
+    }
+
+    fn deserialize_option<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.0 {
+            Value::Null => visitor.visit_none(),
+            other => visitor.visit_some(ValueDeserializer(other)),
+        }
+    }
+
+    fn deserialize_newtype_struct<V: serde::de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if name == EXACT_VALUE_TOKEN {
+            visitor.visit_string(self.0.to_string())
+        } else {
+            visitor.visit_newtype_struct(self)
+        }
+    }
+
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.0 {
+            Value::String(variant) => visitor.visit_enum(serde::de::value::StringDeserializer::<
+                serde_json::Error,
+            >::new(variant)),
+            Value::Object(map) => {
+                let mut iter = map.into_iter();
+                let Some((variant, value)) = iter.next() else {
+                    return Err(json_err("expected a non-empty object for enum"));
+                };
+                if iter.next().is_some() {
+                    return Err(json_err("expected a single-entry object for enum"));
+                }
+                visitor.visit_enum(ValueEnumAccess { variant, value })
+            }
+            _ => Err(json_err("expected a string or object for enum")),
+        }
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf
+        unit unit_struct seq tuple tuple_struct map struct identifier ignored_any
+    }
+}
+
+/// Sequence accessor over owned [`Value`] array elements.
+struct ValueSeqAccess(std::vec::IntoIter<Value>);
+
+impl<'de> serde::de::SeqAccess<'de> for ValueSeqAccess {
+    type Error = serde_json::Error;
+
+    fn next_element_seed<T: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, Self::Error> {
+        self.0
+            .next()
+            .map(|v| seed.deserialize(ValueDeserializer(v)))
+            .transpose()
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.0.len())
+    }
+}
+
+/// Map accessor over owned [`Value`] object entries.
+struct ValueMapAccess {
+    /// Remaining key-value pairs in insertion order.
+    iter: indexmap::map::IntoIter<String, Value>,
+    /// Value paired with the most recently yielded key.
+    value: Option<Value>,
+}
+
+impl<'de> serde::de::MapAccess<'de> for ValueMapAccess {
+    type Error = serde_json::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        match self.iter.next() {
+            Some((key, value)) => {
+                self.value = Some(value);
+                seed.deserialize(
+                    serde::de::value::StringDeserializer::<serde_json::Error>::new(key),
+                )
+                .map(Some)
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        let value = self
+            .value
+            .take()
+            .ok_or_else(|| json_err("value requested before key"))?;
+        seed.deserialize(ValueDeserializer(value))
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.iter.len())
+    }
+}
+
+/// Externally tagged enum accessor backed by a single-entry [`Value::Object`].
+struct ValueEnumAccess {
+    /// Variant name key.
+    variant: String,
+    /// Variant payload value.
+    value: Value,
+}
+
+impl<'de> serde::de::EnumAccess<'de> for ValueEnumAccess {
+    type Error = serde_json::Error;
+    type Variant = ValueVariantAccess;
+
+    fn variant_seed<V: serde::de::DeserializeSeed<'de>>(
+        self,
+        seed: V,
+    ) -> Result<(V::Value, Self::Variant), Self::Error> {
+        let variant = seed.deserialize(
+            serde::de::value::StringDeserializer::<serde_json::Error>::new(self.variant),
+        )?;
+        Ok((variant, ValueVariantAccess(self.value)))
+    }
+}
+
+/// Variant payload accessor for [`ValueEnumAccess`].
+struct ValueVariantAccess(Value);
+
+impl<'de> serde::de::VariantAccess<'de> for ValueVariantAccess {
+    type Error = serde_json::Error;
+
+    fn unit_variant(self) -> Result<(), Self::Error> {
+        match self.0 {
+            Value::Null => Ok(()),
+            _ => Err(json_err("expected null for unit variant")),
+        }
+    }
+
+    fn newtype_variant_seed<T: serde::de::DeserializeSeed<'de>>(
+        self,
+        seed: T,
+    ) -> Result<T::Value, Self::Error> {
+        seed.deserialize(ValueDeserializer(self.0))
+    }
+
+    fn tuple_variant<V: serde::de::Visitor<'de>>(
+        self,
+        _len: usize,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        ValueDeserializer(self.0).deserialize_seq(visitor)
+    }
+
+    fn struct_variant<V: serde::de::Visitor<'de>>(
+        self,
+        _fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        ValueDeserializer(self.0).deserialize_map(visitor)
+    }
 }
 
 /// Build exact JSON from ordinary Rust JSON literals.
